@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Kasir | CV Azzahra Mutiara Tani</title>
 <meta name="theme-color" content="#0f3d24">
+<meta name="color-scheme" content="only light">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -293,8 +294,10 @@ select.isian{appearance:auto}
 @media (display-mode:standalone){.pasang,.atas .pasang-kecil{display:none!important}}
 
 /* ---------- dialog & struk ---------- */
-dialog{border:0;border-radius:20px;padding:0;width:min(420px,calc(100vw - 28px));max-height:calc(100dvh - 40px);color:var(--teks)}
+dialog{border:0;border-radius:20px;padding:0;background:#fff;color-scheme:only light;width:min(420px,calc(100vw - 28px));max-height:calc(100dvh - 40px);color:var(--teks)}
 dialog::backdrop{background:rgba(10,30,18,.55)}
+/* struk disembunyikan selama jendela Cetak terbuka, supaya tidak ada dua jendela (dan dua tombol) bertumpuk */
+dialog.di-belakang{visibility:hidden}
 .dlg-isi{padding:20px}
 .dlg-aksi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 .struk{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;color:#000;background:#fff;border:1px dashed var(--garis);border-radius:10px;padding:14px}
@@ -618,8 +621,13 @@ dialog::backdrop{background:rgba(10,30,18,.55)}
     <button class="btn utama penuh" id="cetakBt" style="margin-top:14px">Printer Bluetooth</button>
     <button class="btn penuh" id="cetakBiasa" style="margin-top:8px">Printer biasa / simpan PDF</button>
     <p class="info" id="statusCetak" style="margin-top:10px;min-height:1.3em" role="status"></p>
+    <div id="saranBt" hidden>
+      <button class="btn utama penuh" id="bukaChrome" type="button" style="margin-top:6px">Buka kasir di Chrome</button>
+      <button class="btn penuh" id="cetakRawbt" type="button" style="margin-top:8px">Cetak lewat aplikasi RawBT</button>
+      <p class="info" style="margin-top:6px;font-size:.8rem">RawBT: aplikasi gratis di Play Store untuk printer Bluetooth (juga printer jenis lama). Sambungkan printer sekali di RawBT, setelah itu tombol ini langsung mencetak.</p>
+    </div>
     <button class="btn penuh kecil" id="lupaPrinter" style="margin-top:4px" hidden>Ganti printer</button>
-    <button class="btn penuh kecil" id="tutupCetak" style="margin-top:8px">Tutup</button>
+    <button class="btn penuh kecil" id="tutupCetak" style="margin-top:8px">Kembali ke struk</button>
   </div>
 </dialog>
 
@@ -1685,14 +1693,60 @@ async function kirimKePrinter(data){
   }
 }
 const lebarKertas = () => (Number($("lebarKertas").value) === 48 ? 48 : 32);
+/* Kenali perangkat dan browser, supaya pesan "tidak bisa Bluetooth" menyebut penyebab sebenarnya.
+   Sambungan Bluetooth dari halaman web hanya ada di Chrome (Android, laptop) dan Edge (laptop). */
+function kenaliBrowser(){
+  const ua = navigator.userAgent || "";
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = !ios && /Android/i.test(ua);
+  const dalamAplikasi = android && (/; wv\)/.test(ua) || /FBAN|FBAV|Instagram|Line\/|WhatsApp|TikTok|musical_ly|Snapchat|GSA\//i.test(ua));
+  const nama = navigator.brave ? "Brave" : /SamsungBrowser/i.test(ua) ? "Samsung Internet" : /Firefox|FxiOS/i.test(ua) ? "Firefox"
+    : /OPR\/|Opera/i.test(ua) ? "Opera" : /MiuiBrowser|XiaoMi/i.test(ua) ? "Mi Browser" : /HeyTapBrowser|OppoBrowser|RealmeBrowser/i.test(ua) ? "browser bawaan Oppo/Realme"
+    : /VivoBrowser/i.test(ua) ? "browser bawaan Vivo" : /UCBrowser/i.test(ua) ? "UC Browser" : /EdgA?\//.test(ua) ? "Edge"
+    : /Chrome\//.test(ua) ? "Chrome" : "browser ini";
+  return { ios, android, dalamAplikasi, nama };
+}
+function pesanTanpaBt(){
+  const b = kenaliBrowser();
+  if (b.ios) return "iPhone dan iPad tidak mengizinkan halaman web menyambung ke printer Bluetooth. Pakai \"Kirim foto\", atau cetak dari HP Android dengan Chrome.";
+  if (b.dalamAplikasi) return "Kasir sedang terbuka di dalam aplikasi lain (mis. WhatsApp atau Instagram), yang tidak bisa memakai printer Bluetooth. Tekan \"Buka kasir di Chrome\".";
+  if (b.android && b.nama === "Brave") return "Kasir dibuka di Brave, dan Brave mematikan Bluetooth untuk halaman web. Tekan \"Buka kasir di Chrome\". Kalau tetap mau pakai Brave: ketik brave://flags di alamat, cari \"Web Bluetooth\", pilih Enabled, lalu tekan Relaunch.";
+  if (b.android && b.nama === "Chrome") return "Chrome di HP ini belum bisa memakai printer Bluetooth. Perbarui Chrome di Play Store. Kalau kasir dibuka dari ikon di layar HP, hapus ikon itu, buka kasir di Chrome, lalu pasang ulang dari Chrome.";
+  if (b.android) return "Kasir dibuka di " + b.nama + ", yang tidak bisa memakai printer Bluetooth. Tekan \"Buka kasir di Chrome\". Supaya seterusnya lancar, pasang ikon Kasir AMT dari Chrome.";
+  return "Browser ini (" + b.nama + ") tidak bisa menyambung ke printer Bluetooth. Buka kasir dengan Google Chrome atau Microsoft Edge, atau pakai \"Printer biasa / simpan PDF\".";
+}
+/* alamat untuk membuka halaman ini di Chrome (Android). Tanpa Chrome: diarahkan ke Play Store. */
+function tautanChrome(){
+  const toko = "https://play.google.com/store/apps/details?id=com.android.chrome";
+  return "intent://" + location.host + location.pathname + "#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=" + encodeURIComponent(toko) + ";end";
+}
+/* RawBT (aplikasi Android) mencetak data ESC/POS yang dikirim lewat alamat rawbt:, dari browser apa pun */
+function tautanRawbt(data){
+  let biner = ""; for (let i = 0; i < data.length; i++) biner += String.fromCharCode(data[i]);
+  const toko = "https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter";
+  return "intent:base64," + btoa(biner) + "#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;S.browser_fallback_url=" + encodeURIComponent(toko) + ";end;";
+}
+function bukaTautan(url){ location.href = url; }
 $("cetakStruk").onclick = () => {
   try { const l = localStorage.getItem("kasir-amt-lebar"); if (l === "48" || l === "32") $("lebarKertas").value = l; } catch (e) {}
-  const adaBt = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+  const adaBt = !!(navigator.bluetooth && navigator.bluetooth.requestDevice), b = kenaliBrowser();
   $("cetakBt").disabled = !adaBt;
-  $("statusCetak").textContent = adaBt ? (printerBt ? "Printer tersambung: " + (printerBt.device.name || "tanpa nama") + "." : "")
-    : "Perangkat atau browser ini tidak bisa menyambung langsung ke printer Bluetooth (iPhone dan iPad memang tidak mengizinkan). Pakai Chrome di Android, atau Chrome/Edge di laptop, atau kirim foto struknya.";
+  $("statusCetak").textContent = adaBt ? (printerBt ? "Printer tersambung: " + (printerBt.device.name || "tanpa nama") + "." : "") : pesanTanpaBt();
+  /* Android tanpa Bluetooth web: tawarkan buka di Chrome (kecuali sudah Chrome) dan cetak lewat RawBT */
+  $("saranBt").hidden = adaBt || !b.android;
+  $("bukaChrome").hidden = b.nama === "Chrome" && !b.dalamAplikasi;
   $("lupaPrinter").hidden = !printerBt;
+  $("dlgStruk").classList.add("di-belakang");
   const d = $("dlgCetak"); if (d.showModal) d.showModal(); else d.setAttribute("open", "");
+};
+$("dlgCetak").addEventListener("close", () => $("dlgStruk").classList.remove("di-belakang"));
+$("bukaChrome").onclick = () => {
+  $("statusCetak").textContent = "Membuka Chrome… Di Chrome, masuk dengan akun yang sama, buka Laporan, lalu tekan transaksi ini untuk mencetak. Kalau Chrome tidak terbuka, buka Chrome sendiri dan ketik " + location.host + location.pathname;
+  bukaTautan(tautanChrome());
+};
+$("cetakRawbt").onclick = () => {
+  try { bukaTautan(tautanRawbt(escposStruk(st.struk, lebarKertas()))); $("statusCetak").textContent = "Struk dikirim ke aplikasi RawBT. Belum punya RawBT? Pasang dari Play Store, sambungkan printernya sekali, lalu tekan tombol ini lagi."; }
+  catch (e) { $("statusCetak").textContent = pesan(e); }
 };
 $("lebarKertas").onchange = () => { try { localStorage.setItem("kasir-amt-lebar", String(lebarKertas())); } catch (e) {} };
 $("tutupCetak").onclick = () => $("dlgCetak").close();
