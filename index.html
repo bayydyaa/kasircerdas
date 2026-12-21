@@ -299,6 +299,16 @@ dialog::backdrop{background:rgba(10,30,18,.55)}
 /* struk disembunyikan selama jendela Cetak terbuka, supaya tidak ada dua jendela (dan dua tombol) bertumpuk */
 dialog.di-belakang{visibility:hidden}
 .dlg-isi{padding:20px}
+/* ---------- bayar QRIS: muncul hanya sebelum transaksi disimpan, tidak pernah ikut di struk ---------- */
+#dlgQris{width:min(460px,calc(100vw - 16px))}
+.qris-gbr{display:block;width:100%;max-height:46dvh;object-fit:contain;background:#fff;border-radius:12px;border:1px solid var(--garis)}
+.qris-total{text-align:center;margin-top:12px;font-size:.85rem;color:var(--redup,#555)}
+.qris-total b{display:block;font-size:2rem;line-height:1.15;color:var(--teks);letter-spacing:.5px}
+.qris-brs{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--garis)}
+.qris-brs:first-child{border-top:0}
+.qris-brs .nm{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.qris-brs img{width:52px;height:52px;object-fit:contain;border-radius:8px;border:1px solid var(--garis);background:#fff;flex:none}
+.qris-brs .kosong{width:52px;height:52px;border-radius:8px;border:1px dashed var(--garis);display:grid;place-items:center;font-size:.6rem;line-height:1.1;padding:2px;color:#888;text-align:center;flex:none}
 .dlg-aksi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 .struk{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;color:#000;background:#fff;border:1px dashed var(--garis);border-radius:10px;padding:14px}
 .struk .tengah{text-align:center}
@@ -548,6 +558,13 @@ dialog.di-belakang{visibility:hidden}
         <div class="aksi"><button class="btn kecil utama" id="simpanRekening">Simpan rekening</button></div>
         <p class="info" id="statusRekening" style="margin-top:8px" role="status"></p>
       </div>
+      <div class="panel kemajuan" id="panelQris" style="margin-top:16px" data-pemilik hidden>
+        <b>QRIS per rekening <span class="cap emas">hanya pemilik</span></b>
+        <p class="info" style="margin:6px 0 10px">Pakai QRIS <b>merchant</b> yang permanen, bukan QR "Terima Transfer" (itu kedaluwarsa). Potong dulu fotonya supaya isinya QR dan nama rekening saja. Rekening tanpa QR tetap langsung disimpan seperti biasa.</p>
+        <div id="daftarQris"></div>
+        <input type="file" id="fileQris" accept="image/*" hidden>
+        <p class="info" id="statusQris" style="margin-top:8px" role="status"></p>
+      </div>
       <div class="panel" id="panelLain" style="margin-top:16px" data-pemilik hidden>
         <h2>Barang lain di tanggal ini <span class="cap emas">hanya pemilik</span></h2>
         <div style="padding:0 16px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:10px">
@@ -585,6 +602,17 @@ dialog.di-belakang{visibility:hidden}
     <button class="btn bahaya penuh kecil" id="batalTrx" style="margin-top:8px" hidden>Batalkan transaksi ini</button>
     <button class="btn penuh kecil" id="pulihTrx" style="margin-top:8px" hidden>Kembalikan transaksi ini</button>
     <p class="info" id="ketBatal" style="margin-top:8px;text-align:center" hidden></p>
+  </div>
+</dialog>
+
+<dialog id="dlgQris" aria-labelledby="judulQris">
+  <div class="dlg-isi">
+    <h2 id="judulQris" style="font-size:1.05rem;color:var(--daun);text-align:center;margin-bottom:10px"></h2>
+    <img class="qris-gbr" id="gbrQris" alt="Kode QRIS rekening tujuan">
+    <div class="qris-total">Jumlah yang dibayar<b class="angka" id="totalQris"></b><span id="rincianQris"></span></div>
+    <p class="info" style="margin-top:10px;text-align:center">Pembeli scan QR ini lalu ketik jumlah di atas. Tekan simpan setelah notifikasi uang masuk sudah dicek.</p>
+    <button class="btn utama penuh" id="okQris" style="margin-top:12px">Sudah dibayar, simpan</button>
+    <button class="btn penuh" id="kembaliQris" style="margin-top:8px">Kembali (belum dibayar)</button>
   </div>
 </dialog>
 
@@ -667,6 +695,7 @@ const NAMA_PERAN = { pemilik: "Pemilik", admin: "Admin", karyawan: "Karyawan" };
 const adalahAdmin = () => !!profil && (profil.peran === "pemilik" || profil.peran === "admin");
 const adalahPemilik = () => !!profil && profil.peran === "pemilik";
 let REKENING = [];
+let QRIS = {}, QRIS_VERSI = null;              // { "BASRI P": "data:image/jpeg;base64,..." }
 
 let sb = null, pengguna = null, profil = null;
 let ITEM = [];                         // semua barang jual: {kunci, nama, ukuran, kat, cari}
@@ -946,6 +975,7 @@ async function bukaAplikasi(){
     if (!ITEM.length) await muatKatalog();
     await muatBarang();
     await muatRekening();
+    muatQris().catch(() => {});
   } catch (e) { st.gagalMuat = pesan(e); tampilKosongKasir("Gagal memuat data", st.gagalMuat, true); return; }
   st.gagalMuat = "";
   gambarChip("katKasir", "katKasir", gambarKasir);
@@ -974,6 +1004,7 @@ function segarkanData(paksa){
   sedangSegar = (async () => {
     try { await muatKatalog(); } catch (e) {}
     try { await muatBarang(); } catch (e) {}
+    try { await muatQris(true); } catch (e) {}
     if (!profil || $("aplikasi").hidden) return;
     if (st.hal === "kasir") gambarKasir(); else if (st.hal === "barang") gambarKemajuan();
   })().finally(() => { sedangSegar = null; });
@@ -1013,6 +1044,35 @@ async function muatRekening(){
   REKENING = (Array.isArray(nilai) ? nilai : []).map(x => String(x).trim()).filter(Boolean);
   $("rekening").innerHTML = REKENING.map(r => `<option>${esc(r)}</option>`).join("");
   $("daftarRekening").value = REKENING.join("\n");
+  gambarPanelQris();
+}
+/* QR disimpan di pengaturan "qris"; "qris_versi" hanya angka kecil, dicek berkala supaya gambar
+   (yang lebih besar) diunduh ulang hanya kalau pemilik mengganti QR. Gagal memuat QR tidak
+   menghentikan kasir: transfer tetap bisa disimpan tanpa halaman QR. */
+async function muatQris(cekVersi){
+  if (cekVersi) {
+    const r = await sb.from("pengaturan").select("kunci,nilai").eq("kunci", "qris_versi");
+    if (r.error) return;
+    const v = r.data && r.data[0] ? r.data[0].nilai : null;
+    if (v === QRIS_VERSI) return;
+  }
+  const { data, error } = await sb.from("pengaturan").select("kunci,nilai").in("kunci", ["qris", "qris_versi"]);
+  if (error) throw error;
+  const ambil = k => (data || []).find(x => x.kunci === k);
+  const q = ambil("qris"), v = ambil("qris_versi");
+  QRIS = q && q.nilai && typeof q.nilai === "object" && !Array.isArray(q.nilai) ? q.nilai : {};
+  QRIS_VERSI = v ? v.nilai : null;
+  gambarPanelQris();
+}
+const qrisUntuk = rek => { const g = rek && QRIS[rek]; return typeof g === "string" && g.startsWith("data:image/") ? g : ""; };
+function gambarPanelQris(){
+  const el = $("daftarQris"); if (!el) return;
+  el.innerHTML = REKENING.length ? REKENING.map((r, i) => { const g = qrisUntuk(r); return `<div class="qris-brs">
+    ${g ? `<img src="${g}" alt="">` : `<span class="kosong">belum ada QR</span>`}
+    <span class="nm">${esc(r)}</span>
+    <button class="btn kecil${g ? "" : " utama"}" data-qris-pasang="${i}">${g ? "Ganti" : "Pasang QR"}</button>
+    ${g ? `<button class="btn kecil bahaya" data-qris-hapus="${i}">Hapus</button>` : ""}</div>`; }).join("")
+    : `<p class="info">Isi dulu daftar rekening di atas.</p>`;
 }
 
 /* =========================================================
@@ -1388,6 +1448,12 @@ $("simpanTrx").onclick = async () => {
   /* baris Partai yang harganya masih sama persis dengan harga ecer: kemungkinan lupa diturunkan */
   const samaEcer = baris.filter(b => b.tipe === "partai" && hargaDari(b.kunci) > 0 && b.harga === hargaDari(b.kunci));
   if (samaEcer.length && !confirm("Baris ini ditandai Partai tetapi harganya masih sama dengan harga ecer:\n\n" + samaEcer.map(b => `${namaBrs(b)}: ${rp(b.harga)}`).join("\n") + "\n\nSudah benar?")) return;
+  /* Transfer ke rekening yang punya QRIS: tampilkan QR dulu, transaksi baru disimpan setelah kasir
+     menekan "Sudah dibayar". Tidak berlaku saat mengubah transaksi lama atau input susulan. */
+  if (!st.ubah && !susulan && metode() === "transfer") {
+    const rek = $("rekening").value || "", gbr = qrisUntuk(rek);
+    if (gbr && !(await tanyaQris(rek, gbr, totalKeranjang(), biayaAdmin()))) return;
+  }
   tombol.disabled = true; tombol.textContent = "Menyimpan…";
   try {
     const item = [...keranjang].map(([, b]) => ({ kunci: b.kunci, nama: b.nama, ukuran: b.ukuran, qty: b.qty, harga: b.harga, tipe: b.tipe }));
@@ -2621,6 +2687,69 @@ $("daftarBarang").addEventListener("change", async e => {
   barang.set(it.kunci, { harga, partai: partaiDari(it.kunci), nama: it.nama });
   ket.className = "ket-simpan ok"; ket.textContent = "tersimpan";
   gambarKemajuan();
+});
+
+/* ---------- halaman bayar QRIS ---------- */
+function tanyaQris(rek, gbr, total, biaya){
+  return new Promise(selesai => {
+    const d = $("dlgQris");
+    $("judulQris").textContent = "Transfer ke " + rek;
+    $("gbrQris").src = gbr;
+    $("totalQris").textContent = rp(total + biaya);
+    $("rincianQris").textContent = biaya > 0 ? `belanja ${rp(total)} + biaya admin ${rp(biaya)}` : "";
+    let jawab = false;
+    const tutup = ok => { jawab = ok; if (d.open) d.close(); };
+    $("okQris").onclick = () => tutup(true);
+    $("kembaliQris").onclick = () => tutup(false);
+    d.addEventListener("close", () => { $("gbrQris").removeAttribute("src"); selesai(jawab); }, { once: true });
+    if (d.showModal) d.showModal(); else d.setAttribute("open", "");
+  });
+}
+/* foto QR diperkecil di HP sebelum disimpan (sisi terpanjang 1000 px, JPEG) supaya ringan dimuat kasir */
+function kecilkanGambar(file){
+  return new Promise((ok, gagal) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const sk = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * sk)); c.height = Math.max(1, Math.round(img.naturalHeight * sk));
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      ok(c.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); gagal(new Error("File ini bukan gambar yang bisa dibuka.")); };
+    img.src = url;
+  });
+}
+async function simpanQris(baru, pesanOk){
+  const status = $("statusQris"); status.textContent = "Menyimpan…";
+  const versi = Date.now();
+  const { error } = await sb.from("pengaturan").upsert([{ kunci: "qris", nilai: baru }, { kunci: "qris_versi", nilai: versi }]);
+  if (error) { status.textContent = "Gagal: " + pesan(error); return; }
+  QRIS = baru; QRIS_VERSI = versi; gambarPanelQris();
+  status.textContent = pesanOk;
+}
+let qrisDipasang = null;
+$("daftarQris").addEventListener("click", async e => {
+  const pasang = e.target.closest("[data-qris-pasang]"), hapus = e.target.closest("[data-qris-hapus]");
+  if (pasang) { qrisDipasang = REKENING[+pasang.dataset.qrisPasang]; $("fileQris").value = ""; $("fileQris").click(); }
+  if (hapus) {
+    const rek = REKENING[+hapus.dataset.qrisHapus];
+    if (!rek || !confirm(`Hapus QR untuk ${rek}?\n\nTransfer ke rekening ini akan langsung disimpan tanpa halaman QR.`)) return;
+    const baru = { ...QRIS }; delete baru[rek];
+    await simpanQris(baru, `QR ${rek} dihapus.`);
+  }
+});
+$("fileQris").addEventListener("change", async e => {
+  const f = e.target.files && e.target.files[0], rek = qrisDipasang; qrisDipasang = null;
+  if (!f || !rek) return;
+  const status = $("statusQris");
+  try {
+    status.textContent = "Memproses gambar…";
+    const gbr = await kecilkanGambar(f);
+    if (gbr.length > 700000) { status.textContent = "Gambar terlalu besar. Potong dulu supaya isinya QR saja, lalu coba lagi."; return; }
+    await simpanQris({ ...QRIS, [rek]: gbr }, `QR ${rek} tersimpan. Cek sekali: pilih Transfer ke ${rek} di kasir, lalu scan pakai HP lain.`);
+  } catch (x) { status.textContent = "Gagal: " + pesan(x); }
 });
 
 $("simpanRekening").onclick = async () => {
